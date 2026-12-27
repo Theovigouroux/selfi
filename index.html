@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Halo, selfie au flash coloré</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{font-family:system-ui,sans-serif;background:#000;color:#fff;height:100dvh;overflow:hidden}
+#flash{position:fixed;inset:0;background:#ff5fa2;opacity:0}
+main{position:relative;height:100%;display:flex;flex-direction:column;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 8px) 10px calc(env(safe-area-inset-bottom) + 8px)}
+#stage{flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center}
+#view{aspect-ratio:9/16;height:calc(100% - var(--k,0) * 72%);max-width:100%;object-fit:cover;border-radius:18px;background:#111;position:relative}
+#panel,#review{width:100%;max-width:440px;background:#000c;border-radius:20px;padding:10px;display:grid;gap:8px}
+.row{display:flex;gap:6px;justify-content:center;align-items:center;flex-wrap:wrap}
+button,select{font:inherit;font-size:14px;color:#fff;background:#333;border:0;border-radius:99px;padding:8px 12px}
+button[aria-pressed=true]{background:#fff;color:#000}
+.c{width:30px;height:30px;padding:0;border:2px solid #fff}
+input[type=color]{width:36px;height:32px;border:0;background:none}
+input[type=range]{flex:1;accent-color:#fff}
+label{display:flex;gap:8px;align-items:center;width:100%;font-size:14px}
+#shot{width:68px;height:68px;border-radius:50%;background:#fff;border:5px solid #888}
+#shot.video{background:#f33}
+#live{display:none;gap:12px}
+#live button{background:#000;font-size:17px;padding:12px 22px}
+#count{position:fixed;inset:0;display:grid;place-items:center;font-size:30vw;font-weight:800;text-shadow:0 0 20px #000;pointer-events:none}
+.busy #panel{display:none}
+.rec #live{display:flex}
+#review{display:none;position:fixed;inset:auto 10px calc(env(safe-area-inset-bottom) + 10px);margin:auto}
+#review img,#review video{max-width:100%;max-height:65dvh;margin:auto;border-radius:12px}
+.done #review{display:grid}.done #panel{display:none}
+#hue,#lum{appearance:none;height:22px;border-radius:99px}
+#hue{background:linear-gradient(90deg,red,#ff0,#0f0,#0ff,#00f,#f0f,red)}
+#hue::-webkit-slider-thumb,#lum::-webkit-slider-thumb{appearance:none;width:26px;height:26px;border-radius:50%;background:#fff;border:3px solid #000}
+</style>
+</head>
+<body>
+<div id="flash"></div>
+<main>
+  <div id="stage"><canvas id="view" width="720" height="1280"></canvas></div>
+  <div id="live" class="row"><button id="pause">Pause</button><button id="stop">■ Stop</button><span id="time"></span></div>
+  <div id="panel">
+    <div class="row" id="colors"><input type="color" id="color" value="#ff5fa2" aria-label="Autre couleur"><button id="fav">★ Garder</button></div>
+    <label>Couleur <input type="range" id="hue" min="0" max="360" value="330"></label>
+    <label>Nuance <input type="range" id="lum" min="5" max="100" value="68"></label>
+    <label>Flash <input type="range" id="power" min="0" max="100" value="0"><span id="pct">0 %</span></label>
+    <label>Zoom <input type="range" id="zoom" min="1" max="3" step="0.1" value="1"></label>
+    <div class="row">
+      <select id="filter" aria-label="Filtre"><option value="">Sans filtre</option><option value="nb">Noir et blanc</option><option value="chaud">Chaud</option><option value="froid">Froid</option><option value="rose">Rose</option><option value="vintage">Vintage</option><option value="eclat">Éclat</option></select>
+      <select id="timer" aria-label="Retardateur"><option value="0">Sans retardateur</option><option value="3">3 s</option><option value="10">10 s</option></select>
+      <select id="max" aria-label="Durée maximale"><option value="15">15 s</option><option value="60" selected>60 s</option><option value="180">3 min</option><option value="600">10 min</option></select>
+      <button id="beauty" aria-pressed="false">Beauté</button>
+      <button id="grid" aria-pressed="false">Grille</button>
+      <button id="flip">Retourner</button>
+    </div>
+    <div class="row"><button id="mPhoto" aria-pressed="true">Photo</button><button id="shot" aria-label="Prendre"></button><button id="mVideo" aria-pressed="false">Vidéo</button></div>
+    <div class="row" id="msg" role="status"></div>
+  </div>
+</main>
+<div id="review"><div id="result" style="display:grid"></div><div class="row"><button id="save">Enregistrer dans la galerie</button><button id="again">Reprendre</button></div></div>
+<div id="count"></div>
+<script>
+const $=id=>document.getElementById(id), cv=$('view'), ctx=cv.getContext('2d'), cam=document.createElement('video');
+cam.muted=true; cam.playsInline=true;
+const small=document.createElement('canvas'); small.width=90; small.height=160;
+let stream, facing='user', mode='photo', rec, file, busy=false, elapsed=0, tick, lock;
+const FILTERS={nb:['saturation','#888',1],chaud:['soft-light','#ff8a00',.8],froid:['soft-light','#0077ff',.8],rose:['soft-light','#ff2f92',.8],vintage:['color','#a57b4b',.45],eclat:['screen','#fff',.14]};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const say=t=>$('msg').textContent=t;
+
+async function start(){
+  try{
+    stream?.getTracks().forEach(t=>t.stop());
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1920},height:{ideal:1080}},audio:{echoCancellation:true}});
+    cam.srcObject=stream; await cam.play(); say('');
+  }catch(e){say('Caméra bloquée : autorise la caméra et le micro, puis touche Retourner.')}
+}
+function draw(){
+  const W=720,H=1280,vw=cam.videoWidth,vh=cam.videoHeight;
+  if(vw){
+    const s=Math.max(W/vw,H/vh)*$('zoom').value, w=vw*s, h=vh*s;
+    ctx.save();
+    if(facing==='user'){ctx.translate(W,0);ctx.scale(-1,1)}
+    ctx.drawImage(cam,(W-w)/2,(H-h)/2,w,h);
+    ctx.restore();
+    if($('beauty').ariaPressed==='true'){
+      small.getContext('2d').drawImage(cv,0,0,90,160);
+      ctx.globalAlpha=.3;ctx.drawImage(small,0,0,W,H);ctx.globalAlpha=1;
+    }
+    const f=FILTERS[$('filter').value];
+    if(f){ctx.globalCompositeOperation=f[0];ctx.fillStyle=f[1];ctx.globalAlpha=f[2];ctx.fillRect(0,0,W,H);ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over'}
+    // repère visible seulement avant la prise
+    if($('grid').ariaPressed==='true'&&!busy){
+      ctx.fillStyle='#fff8';
+      for(const i of [1,2]){ctx.fillRect(W*i/3,0,2,H);ctx.fillRect(0,H*i/3,W,2)}
+    }
+  }
+  requestAnimationFrame(draw);
+}
+function light(){
+  const k=$('power').value/100;
+  $('flash').style.background=$('color').value;
+  $('flash').style.opacity=k;
+  $('pct').textContent=$('power').value+' %';
+  cv.style.setProperty('--k',k);
+}
+async function countdown(){
+  for(let n=+$('timer').value;n>0;n--){$('count').textContent=n;await wait(1000)}
+  $('count').textContent='';
+}
+function show(blob,ext){
+  file=new File([blob],`halo-${Date.now()}.${ext}`,{type:blob.type});
+  const el=document.createElement(blob.type.startsWith('image')?'img':'video');
+  el.src=URL.createObjectURL(blob); el.controls=true; el.playsInline=true;
+  $('result').replaceChildren(el); document.body.classList.add('done');
+}
+function end(){busy=false;clearInterval(tick);lock?.release();document.body.classList.remove('busy','rec')}
+
+async function shoot(){
+  if(busy||!cam.videoWidth)return;
+  busy=true; document.body.classList.add('busy');
+  try{lock=await navigator.wakeLock?.request('screen')}catch(e){}
+  await countdown();
+  if(mode==='photo'){
+    await wait($('power').value>0?700:0);
+    cv.toBlob(b=>{show(b,'jpg');end()},'image/jpeg',.95);
+    return;
+  }
+  try{
+    const out=cv.captureStream(30);
+    stream.getAudioTracks().forEach(t=>out.addTrack(t));
+    const type=['video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+    const parts=[];
+    rec=new MediaRecorder(out,{mimeType:type,videoBitsPerSecond:6e6});
+    rec.ondataavailable=e=>parts.push(e.data);
+    rec.onstop=()=>{const t=rec.mimeType.split(';')[0];show(new Blob(parts,{type:t}),t.includes('mp4')?'mp4':'webm');end()};
+    rec.start();
+    document.body.classList.add('rec'); $('pause').textContent='Pause'; elapsed=0; $('time').textContent='0 s';
+    tick=setInterval(()=>{
+      if(rec.state!=='recording')return;
+      elapsed+=.2; $('time').textContent=Math.floor(elapsed)+' s';
+      if(elapsed>=+$('max').value)stop();
+    },200);
+  }catch(e){end();say('La vidéo n’est pas prise en charge par ce navigateur. Mets-le à jour.')}
+}
+const stop=()=>{if(rec?.state!=='inactive')rec.stop()};
+
+$('shot').onclick=shoot; $('stop').onclick=stop;
+$('pause').onclick=()=>{const p=rec.state==='recording';p?rec.pause():rec.resume();$('pause').textContent=p?'Reprendre':'Pause'};
+for(const [id,m] of [['mPhoto','photo'],['mVideo','video']])$(id).onclick=()=>{
+  mode=m;$('mPhoto').ariaPressed=m==='photo';$('mVideo').ariaPressed=m==='video';$('shot').className=m;
+};
+for(const id of ['beauty','grid'])$(id).onclick=e=>{e.target.ariaPressed=e.target.ariaPressed!=='true'};
+$('flip').onclick=()=>{facing=facing==='user'?'environment':'user';start()};
+$('color').oninput=$('power').oninput=light;
+let favs=['#ffffff','#ffb36b','#ff5fa2','#a45cff','#2f9bff','#35e08a'];
+try{favs=JSON.parse(localStorage.halo)||favs}catch(e){}
+function swatches(){
+  document.querySelectorAll('.c').forEach(e=>e.remove());
+  favs.forEach(c=>{
+    const b=document.createElement('button');b.className='c';b.style.background=c;b.ariaLabel=c;
+    b.onclick=()=>{$('color').value=c;if($('power').value==0)$('power').value=100;light()};
+    $('color').before(b);
+  });
+}
+$('fav').onclick=()=>{favs=[...new Set([$('color').value,...favs])].slice(0,7);try{localStorage.halo=JSON.stringify(favs)}catch(e){}swatches()};
+$('save').onclick=async()=>{
+  if(navigator.canShare?.({files:[file]})){try{await navigator.share({files:[file]})}catch(e){}return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click();
+};
+$('again').onclick=()=>{$('result').replaceChildren();document.body.classList.remove('done')};
+function mix(){
+  const h=+$('hue').value, l=$('lum').value/100, a=Math.min(l,1-l);
+  const f=n=>{const k=(n+h/30)%12;return Math.round(255*(l-a*Math.max(-1,Math.min(k-3,9-k,1)))).toString(16).padStart(2,'0')};
+  $('color').value='#'+f(0)+f(8)+f(4);
+  if($('power').value==0)$('power').value=100;
+  tint(); light();
+}
+function tint(){$('lum').style.background=`linear-gradient(90deg,#000,hsl(${$('hue').value} 100% 50%),#fff)`}
+$('hue').oninput=$('lum').oninput=mix;
+tint(); swatches(); light(); draw(); start();
+</script>
+</body>
+</html>

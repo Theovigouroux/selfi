@@ -37,7 +37,7 @@ label{display:flex;gap:8px;align-items:center;width:100%;font-size:14px}
 <body>
 <div id="flash"></div>
 <main>
-  <div id="stage"><canvas id="view" width="720" height="1280"></canvas></div>
+  <div id="stage"><canvas id="view" width="1080" height="1920"></canvas></div>
   <div id="live" class="row"><button id="pause">Pause</button><button id="stop">■ Stop</button><span id="time"></span></div>
   <div id="panel">
     <div class="row" id="colors"><input type="color" id="color" value="#ff5fa2" aria-label="Autre couleur"><button id="fav">★ Garder</button></div>
@@ -46,6 +46,7 @@ label{display:flex;gap:8px;align-items:center;width:100%;font-size:14px}
     <label>Flash <input type="range" id="power" min="0" max="100" value="0"><span id="pct">0 %</span></label>
     <label>Zoom <input type="range" id="zoom" min="1" max="3" step="0.1" value="1"></label>
     <div class="row">
+      <select id="quality" aria-label="Qualité"><option value="720">HD</option><option value="1080" selected>Full HD</option><option value="2160">4K</option></select>
       <select id="filter" aria-label="Filtre"><option value="">Sans filtre</option><option value="nb">Noir et blanc</option><option value="chaud">Chaud</option><option value="froid">Froid</option><option value="rose">Rose</option><option value="vintage">Vintage</option><option value="eclat">Éclat</option></select>
       <select id="timer" aria-label="Retardateur"><option value="0">Sans retardateur</option><option value="3">3 s</option><option value="10">10 s</option></select>
       <select id="max" aria-label="Durée maximale"><option value="15">15 s</option><option value="60" selected>60 s</option><option value="180">3 min</option><option value="600">10 min</option></select>
@@ -71,12 +72,12 @@ const say=t=>$('msg').textContent=t;
 async function start(){
   try{
     stream?.getTracks().forEach(t=>t.stop());
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1920},height:{ideal:1080}},audio:{echoCancellation:true}});
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:cv.height},height:{ideal:cv.width},frameRate:{ideal:30}},audio:{echoCancellation:true}});
     cam.srcObject=stream; await cam.play(); say('');
   }catch(e){say('Caméra bloquée : autorise la caméra et le micro, puis touche Retourner.')}
 }
 function draw(){
-  const W=720,H=1280,vw=cam.videoWidth,vh=cam.videoHeight;
+  const W=cv.width,H=cv.height,vw=cam.videoWidth,vh=cam.videoHeight;
   if(vw){
     const s=Math.max(W/vw,H/vh)*$('zoom').value, w=vw*s, h=vh*s;
     ctx.save();
@@ -131,7 +132,7 @@ async function shoot(){
     stream.getAudioTracks().forEach(t=>out.addTrack(t));
     const type=['video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
     const parts=[];
-    rec=new MediaRecorder(out,{mimeType:type,videoBitsPerSecond:6e6});
+    rec=new MediaRecorder(out,{mimeType:type,videoBitsPerSecond:{720:6e6,1080:12e6,2160:35e6}[cv.width]});
     rec.ondataavailable=e=>parts.push(e.data);
     rec.onstop=()=>{const t=rec.mimeType.split(';')[0];show(new Blob(parts,{type:t}),t.includes('mp4')?'mp4':'webm');end()};
     rec.start();
@@ -152,6 +153,11 @@ for(const [id,m] of [['mPhoto','photo'],['mVideo','video']])$(id).onclick=()=>{
 };
 for(const id of ['beauty','grid'])$(id).onclick=e=>{e.target.ariaPressed=e.target.ariaPressed!=='true'};
 $('flip').onclick=()=>{facing=facing==='user'?'environment':'user';start()};
+$('quality').onchange=async e=>{
+  cv.width=+e.target.value; cv.height=cv.width*16/9;
+  await start();
+  if(cam.videoWidth)say(`Caméra : ${cam.videoWidth} × ${cam.videoHeight}`);
+};
 $('color').oninput=$('power').oninput=light;
 let favs=['#ffffff','#ffb36b','#ff5fa2','#a45cff','#2f9bff','#35e08a'];
 try{favs=JSON.parse(localStorage.halo)||favs}catch(e){}
